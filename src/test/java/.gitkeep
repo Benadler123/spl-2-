@@ -1,0 +1,308 @@
+package parser;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import spl.synapse.InputSpec;
+import spl.synapse.Mode;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+public class ValidatorTest {
+
+    @TempDir
+    Path tempDir;
+
+    private Path writeJson(String fileName, String content) throws Exception {
+        Path file = tempDir.resolve(fileName);
+        Files.writeString(file, content);
+        return file;
+    }
+
+    private SynapseException assertSynapseError(Path file, String expectedCode, String expectedAt) {
+        SynapseException ex = assertThrows(SynapseException.class, () -> Validator.validate(file));
+        assertEquals(expectedCode, ex.getCode(), "Unexpected error code");
+        assertEquals(expectedAt, ex.getAt(), "Unexpected 'at' location");
+        return ex;
+    }
+
+    // --- 1. בדיקות קלטים תקינים ---
+
+    @Test
+    public void testValidExamplesFromProject() throws Exception {
+        Path inferExample = Paths.get("examples", "xor_infer.json");
+        if (Files.exists(inferExample)) {
+            InputSpec inferSpec = Validator.validate(inferExample);
+            assertEquals(Mode.INFER, inferSpec.getMode());
+        }
+
+        Path trainExample = Paths.get("examples", "xor_train.json");
+        if (Files.exists(trainExample)) {
+            InputSpec trainSpec = Validator.validate(trainExample);
+            assertEquals(Mode.TRAIN, trainSpec.getMode());
+        }
+    }
+
+    @Test
+    public void testValidInferWithoutSoftmax() throws Exception {
+        String json = """
+                {
+                  "mode": "infer",
+                  "layers": [
+                    { "weights": [[0.5, -0.5], [1.0, 0.0]], "bias": [[0.1, 0.2]], "activation": "relu" },
+                    { "weights": [[1.0], [-1.0]], "bias": [[0.0]], "activation": "sigmoid" }
+                  ],
+                  "inputs": [[1.0, 0.0], [0.0, 1.0]]
+                }
+                """;
+        InputSpec spec = Validator.validate(writeJson("valid_infer.json", json));
+        assertEquals(Mode.INFER, spec.getMode());
+        assertEquals(2, spec.getLayers().size());
+    }
+
+    @Test
+    public void testValidTrainWithLargeBatchSize() throws Exception {
+        String json = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[0.5, -0.5], [1.0, 0.0]], "bias": [[0.1, 0.2]], "activation": "relu" },
+                    { "weights": [[1.0, 0.0], [0.0, 1.0]], "bias": [[0.0, 0.0]], "activation": "softmax" }
+                  ],
+                  "inputs": [[1.0, 0.0], [0.0, 1.0]],
+                  "labels": [0, 1],
+                  "learningRate": 0.05,
+                  "epochs": 10,
+                  "batchSize": 100
+                }
+                """;
+        InputSpec spec = Validator.validate(writeJson("valid_train.json", json));
+        assertEquals(Mode.TRAIN, spec.getMode());
+        assertEquals(100, spec.getBatchSize());
+    }
+
+    // --- 2. בדיקות שגיאות E1 עד E7 ---
+
+    @Test
+    public void testE1_MalformedJsonAndMissingFields() throws Exception {
+        Path broken = writeJson("broken.json", "{ \"mode\": \"infer\", ");
+        assertSynapseError(broken, "E1", "input");
+
+        String missingTrainField = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[1.0, 0.0]], "bias": [[0.0, 0.0]], "activation": "softmax" }
+                  ],
+                  "inputs": [[1.0]],
+                  "labels": [0],
+                  "learningRate": 0.1,
+                  "epochs": 5
+                }
+                """;
+        assertSynapseError(writeJson("missing_batch.json", missingTrainField), "E1", "input");
+    }
+
+    @Test
+    public void testE6_InvalidMatrix() throws Exception {
+        String raggedWeights = """
+                {
+                  "mode": "infer",
+                  "layers": [
+                    { "weights": [[1.0, 2.0], [3.0]], "bias": [[0.0, 0.0]], "activation": "relu" }
+                  ],
+                  "inputs": [[1.0, 2.0]]
+                }
+                """;
+        assertSynapseError(writeJson("e6_weights.json", raggedWeights), "E6", "layers[0].weights");
+
+        String oneDimInputs = """
+                {
+                  "mode": "infer",
+                  "layers": [
+                    { "weights": [[1.0]], "bias": [[0.0]], "activation": "relu" }
+                  ],
+                  "inputs": [1.0, 2.0]
+                }
+                """;
+        assertSynapseError(writeJson("e6_inputs.json", oneDimInputs), "E6", "inputs");
+    }
+
+    @Test
+    public void testE2_UnknownActivation() throws Exception {
+        String json = """
+                {
+                  "mode": "infer",
+                  "layers": [
+                    { "weights": [[1.0]], "bias": [[0.0]], "activation": "tanh" }
+                  ],
+                  "inputs": [[1.0]]
+                }
+                """;
+        assertSynapseError(writeJson("e2.json", json), "E2", "layers[0].activation");
+    }
+
+    @Test
+    public void testE5_SoftmaxPlacement() throws Exception {
+        String hiddenSoftmax = """
+                {
+                  "mode": "infer",
+                  "layers": [
+                    { "weights": [[1.0]], "bias": [[0.0]], "activation": "softmax" },
+                    { "weights": [[1.0]], "bias": [[0.0]], "activation": "relu" }
+                  ],
+                  "inputs": [[1.0]]
+                }
+                """;
+        assertSynapseError(writeJson("e5_hidden.json", hiddenSoftmax), "E5", "layers[0].activation");
+
+        String trainNoSoftmax = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[1.0, 0.0]], "bias": [[0.0, 0.0]], "activation": "relu" }
+                  ],
+                  "inputs": [[1.0]],
+                  "labels": [0],
+                  "learningRate": 0.1,
+                  "epochs": 5,
+                  "batchSize": 1
+                }
+                """;
+        assertSynapseError(writeJson("e5_train.json", trainNoSoftmax), "E5", "layers[0].activation");
+    }
+
+    @Test
+    public void testE7_DimensionMismatch() throws Exception {
+        String wrongBias = """
+                {
+                  "mode": "infer",
+                  "layers": [
+                    { "weights": [[1.0, 2.0]], "bias": [[0.0, 0.0, 0.0]], "activation": "relu" }
+                  ],
+                  "inputs": [[1.0]]
+                }
+                """;
+        assertSynapseError(writeJson("e7_bias.json", wrongBias), "E7", "layers[0].bias");
+
+        String wrongWeightsRows = """
+                {
+                  "mode": "infer",
+                  "layers": [
+                    { "weights": [[1.0, 2.0], [3.0, 4.0]], "bias": [[0.0, 0.0]], "activation": "relu" }
+                  ],
+                  "inputs": [[1.0, 2.0, 3.0]]
+                }
+                """;
+        assertSynapseError(writeJson("e7_weights.json", wrongWeightsRows), "E7", "layers[0].weights");
+    }
+
+    @Test
+    public void testE3_BadHyperParameters() throws Exception {
+        String badLr = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[1.0, 0.0]], "bias": [[0.0, 0.0]], "activation": "softmax" }
+                  ],
+                  "inputs": [[1.0]],
+                  "labels": [0],
+                  "learningRate": 0.0,
+                  "epochs": 5,
+                  "batchSize": 1
+                }
+                """;
+        assertSynapseError(writeJson("e3_lr.json", badLr), "E3", "learningRate");
+
+        String fractionalEpochs = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[1.0, 0.0]], "bias": [[0.0, 0.0]], "activation": "softmax" }
+                  ],
+                  "inputs": [[1.0]],
+                  "labels": [0],
+                  "learningRate": 0.1,
+                  "epochs": 2.5,
+                  "batchSize": 1
+                }
+                """;
+        assertSynapseError(writeJson("e3_epochs.json", fractionalEpochs), "E3", "epochs");
+    }
+
+    @Test
+    public void testE4_Labels() throws Exception {
+        String lengthMismatch = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[1.0, 0.0]], "bias": [[0.0, 0.0]], "activation": "softmax" }
+                  ],
+                  "inputs": [[1.0], [0.0]],
+                  "labels": [0],
+                  "learningRate": 0.1,
+                  "epochs": 5,
+                  "batchSize": 1
+                }
+                """;
+        assertSynapseError(writeJson("e4_len.json", lengthMismatch), "E4", "labels");
+
+        String outOfRangeLabel = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[1.0, 0.0]], "bias": [[0.0, 0.0]], "activation": "softmax" }
+                  ],
+                  "inputs": [[1.0], [0.0], [1.0]],
+                  "labels": [0, 1, 2],
+                  "learningRate": 0.1,
+                  "epochs": 5,
+                  "batchSize": 1
+                }
+                """;
+        assertSynapseError(writeJson("e4_range.json", outOfRangeLabel), "E4", "labels[2]");
+    }
+
+    // --- 3. בדיקות סדר קדימויות (Precedence) ---
+
+    @Test
+    public void testPrecedence_E7BeforeTrainSoftmaxE5() throws Exception {
+        // בשכבה האחרונה יש גם ממד שגוי וגם אקטיבציה שאינה softmax במצב train -> E7 חייב לקדום ל-E5
+        String json = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[1.0, 0.0]], "bias": [[0.0, 0.0, 0.0]], "activation": "relu" }
+                  ],
+                  "inputs": [[1.0]],
+                  "labels": [0],
+                  "learningRate": -1.0,
+                  "epochs": 0,
+                  "batchSize": 0
+                }
+                """;
+        assertSynapseError(writeJson("prec_e7_e5.json", json), "E7", "layers[0].bias");
+    }
+
+    @Test
+    public void testPrecedence_E3BeforeE4() throws Exception {
+        // גם epochs לא תקין וגם תווית מחוץ לטווח -> E3 חייב לקדום ל-E4
+        String json = """
+                {
+                  "mode": "train",
+                  "layers": [
+                    { "weights": [[1.0, 0.0]], "bias": [[0.0, 0.0]], "activation": "softmax" }
+                  ],
+                  "inputs": [[1.0]],
+                  "labels": [5],
+                  "learningRate": 0.1,
+                  "epochs": 0,
+                  "batchSize": 1
+                }
+                """;
+        assertSynapseError(writeJson("prec_e3_e4.json", json), "E3", "epochs");
+    }
+}
