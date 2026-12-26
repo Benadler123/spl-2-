@@ -48,11 +48,33 @@ public class TiredThread extends Thread implements Comparable<TiredThread> {
     }
 
     public void newTask(Runnable task) throws InterruptedException {
-        throw new UnsupportedOperationException("Not implemented");
+        if (task == null) {
+            throw new NullPointerException("Task cannot be null");
+        }
+        if (!alive) {
+            throw new IllegalStateException("Worker is shut down");
+        }
+        busy = true;
+        try {
+            handoff.put(task);
+        } catch (InterruptedException e) {
+            busy = false;
+            throw e;
+        }
     }
 
     public void shutdown() throws InterruptedException {
-        throw new UnsupportedOperationException("Not implemented");
+        boolean sendPill;
+        synchronized (this) {
+            sendPill = alive;
+            alive = false;
+        }
+        if (sendPill) {
+            handoff.put(POISON_PILL);
+        }
+        if (Thread.currentThread() != this) {
+            join();
+        }
     }
 
     @Override
