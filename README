@@ -1,0 +1,31 @@
+מטלה 2 - Synapse
+
+חברי הצוות:
+
+בן אדלר (ת"ז: 216847087)
+ליאור קפלן (ת"ז: 216895789)
+
+תאריך הגשה: 27/12/2026
+
+מי מימש את רוב כל מחלקה:
+BatchRunner: בן אדלר
+InferenceRunner: בן אדלר
+Trainer: משותף (בן אדלר וליאור קפלן)
+Validator: בן אדלר
+OutputWriter: בן אדלר
+InputParser: בן אדלר
+Partitioner: בן אדלר
+Activation: בן אדלר
+SchedulingLog: בן אדלר
+SharedVector: ליאור קפלן
+SharedMatrix: ליאור קפלן
+TiredThread: ליאור קפלן
+TiredExecutor: ליאור קפלן
+HandoffQueue: ליאור קפלן
+Kernels: משותף (בן אדלר וליאור קפלן)
+
+טסטים:
+KernelsTest: משותף (בן אדלר וליאור קפלן)
+ValidatorTest: בן אדלר
+SharedMatrixTest: ליאור קפלן
+TiredExecutorTest: ליאור קפלן
